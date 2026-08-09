@@ -3227,13 +3227,11 @@ function preflightStateDb(hermesHome, rememberLog) {
 
       const emergencyPath = path.join(hermesHome, `state.db.pre-update-emergency-${ts}.bak`)
 
-      try {
-        fs.copyFileSync(stateDbPath, emergencyPath)
-        const emergStat = fs.statSync(emergencyPath)
-
-        rememberLog(`[updates] emergency state.db backup: ${emergencyPath} ` + `(${emergStat.size} bytes)`)
-
-        // Prune to the 2 most recent emergency backups.
+      // Keep one previous emergency backup alongside the new one. This runs in a
+      // finally block rather than after a successful copy: on a full disk the copy
+      // throws ENOSPC, and a prune that only ran on success could never reclaim the
+      // space that caused the failure, so every later update failed the same way.
+      const pruneEmergencyBackups = () => {
         try {
           const homeDir = fs.readdirSync(hermesHome)
 
@@ -3247,9 +3245,10 @@ function preflightStateDb(hermesHome, rememberLog) {
             .sort()
             .reverse()
 
-          for (const old of backups.slice(2)) {
+          for (const old of backups.slice(1)) {
             try {
               fs.unlinkSync(path.join(hermesHome, old))
+              rememberLog(`[updates] pruned old emergency state.db backup: ${old}`)
             } catch {
               void 0
             }
@@ -3257,8 +3256,17 @@ function preflightStateDb(hermesHome, rememberLog) {
         } catch {
           void 0
         }
+      }
+
+      try {
+        fs.copyFileSync(stateDbPath, emergencyPath)
+        const emergStat = fs.statSync(emergencyPath)
+
+        rememberLog(`[updates] emergency state.db backup: ${emergencyPath} ` + `(${emergStat.size} bytes)`)
       } catch (copyErr) {
         rememberLog(`[updates] emergency state.db backup failed: ${copyErr.message}`)
+      } finally {
+        pruneEmergencyBackups()
       }
     } else {
       rememberLog(`[updates] state.db too small (${stat.size} bytes) for a valid SQLite database`)
